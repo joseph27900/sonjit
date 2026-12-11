@@ -92,3 +92,7 @@ DEVELOPER_DIR=/Library/Developer/CommandLineTools zsh ./build.sh
 ```
 
 빌드한 앱은 `build/손짓.app`에 생성됩니다.
+
+## 라이선스
+
+손짓의 소스 코드는 MIT 라이선스로 공개합니다. [MIT 라이선스 전문](LICENSE)
