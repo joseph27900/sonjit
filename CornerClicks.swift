@@ -71,7 +71,7 @@ final class CornerClicks {
 
         guard type == .leftMouseDown, replacedClick == nil,
               event.getIntegerValueField(.eventSourceUnixProcessID) == 0,
-              let frame = LatestTouchFrame.shared.snapshot(),
+              let frame = TouchProcessor.shared.snapshot(),
               let corner = Corner.atClick(frame: frame, time: ProcessInfo.processInfo.systemUptime, startedAt: startedAt) else { return unchanged }
 
         let handled = perform(.corner(corner))

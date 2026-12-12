@@ -41,8 +41,9 @@ final class Startup: ObservableObject {
     }
 
     func refresh() {
-        loginStatus = service.status
-        if loginStatus == .enabled { loginError = nil }
+        let status = service.status
+        if status != loginStatus { loginStatus = status }
+        if status == .enabled && loginError != nil { loginError = nil }
     }
 
     func setLogin(_ enabled: Bool) {

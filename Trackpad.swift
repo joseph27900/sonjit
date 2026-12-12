@@ -7,28 +7,10 @@ private typealias Register = @convention(c) (UnsafeRawPointer, ContactCallback) 
 private typealias Start = @convention(c) (UnsafeRawPointer, Int32) -> Int32
 private typealias Stop = @convention(c) (UnsafeRawPointer) -> Int32
 
-final class LatestTouchFrame {
-    static let shared = LatestTouchFrame()
-    private let lock = NSLock()
-    private var frame: TouchFrame?
-
-    func put(_ newFrame: TouchFrame) {
-        lock.lock()
-        defer { lock.unlock() }
-        frame = newFrame
-    }
-
-    func snapshot() -> TouchFrame? {
-        lock.lock()
-        defer { lock.unlock() }
-        return frame
-    }
-}
-
-// The classic callback runs on a device thread. Copy contacts before handing them to the main queue.
+// Resolve swipes on the device thread. Only a recognized swipe needs a main-queue job.
 private let onContacts: ContactCallback = { _, raw, count, _, _ in
     let time = ProcessInfo.processInfo.systemUptime
-    var contacts: [Contact] = []
+    var frame = TouchFrame(time: time)
     if let raw, (1...32).contains(count) {
         for index in 0..<Int(count) {
             // Offsets in the Apple Silicon 96-byte MultitouchSupport contact ABI.
@@ -39,12 +21,13 @@ private let onContacts: ContactCallback = { _, raw, count, _, _ in
             let x = Double(contact.load(fromByteOffset: 32, as: Float.self))
             let y = Double(contact.load(fromByteOffset: 36, as: Float.self))
             guard (0...1).contains(x), (0...1).contains(y) else { continue }
-            contacts.append(Contact(id: id, x: x, y: y))
+            frame.append(Contact(id: id, x: x, y: y))
+            if frame.count > 4 { break }
         }
     }
-    let frame = TouchFrame(time: time, contacts: contacts)
-    LatestTouchFrame.shared.put(frame)
-    DispatchQueue.main.async { appController.receive(frame) }
+    if let gesture = TouchProcessor.shared.receive(frame) {
+        DispatchQueue.main.async { appController.receive(gesture, at: time) }
+    }
     // Zero passes the contact frame through to the system recognizer.
     return 0
 }

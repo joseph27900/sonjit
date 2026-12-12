@@ -44,7 +44,7 @@ enum DashboardPage: Hashable {
     }
 }
 
-struct GestureDetection {
+struct GestureDetection: Equatable {
     let gesture: Gesture
     let rule: GestureRule
     let app: String?
@@ -74,7 +74,24 @@ final class DashboardState: ObservableObject {
     @Published var notice: String?
 }
 
+// A gesture or hover update should not ask Launch Services for every icon again.
+private struct ProfileIcon: View, Equatable {
+    let bundleID: String
+
+    var body: some View {
+        Group {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+            } else {
+                Image(systemName: "app").font(.system(size: 15, weight: .medium))
+            }
+        }
+        .frame(width: 20, height: 20)
+    }
+}
+
 struct Dashboard: View {
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.1"
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var state: DashboardState
     @ObservedObject var bindings: GestureBindings
@@ -164,7 +181,7 @@ struct Dashboard: View {
                 }
                 Text("손짓").font(.system(size: 23, weight: .bold))
                 Spacer()
-                Text("0.6.0").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                Text(Self.version).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 8).padding(.top, 17).padding(.bottom, 27)
             sectionLabel("제스처").padding(.leading, 10).padding(.bottom, 7)
@@ -211,9 +228,8 @@ struct Dashboard: View {
         let selected = state.page == page
         return Button { select(page) } label: {
             HStack(spacing: 10) {
-                if let app, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.id) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                        .resizable().frame(width: 20, height: 20)
+                if let app {
+                    ProfileIcon(bundleID: app.id).equatable()
                 } else {
                     Image(systemName: symbol).font(.system(size: 15, weight: .medium)).frame(width: 20)
                 }
@@ -507,7 +523,7 @@ struct Dashboard: View {
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Divider()
         HStack {
-            Text("손짓 0.6.0")
+            Text("손짓 \(Self.version)")
             Spacer()
             Text("MIT License  ·  © 2026 joseph27900")
         }

@@ -6,13 +6,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let bindings = GestureBindings()
     private lazy var startup = Startup()
     private var dashboardWindow: NSWindow?
+    private var dashboardFrame: NSRect?
     private var statusItem: NSStatusItem?
     private let menuStatus = NSMenuItem(title: "꺼짐", action: nil, keyEquivalent: "")
     private let menuLatest = NSMenuItem(title: "최근 제스처 없음", action: nil, keyEquivalent: "")
 
     private var trackpad: Trackpad?
     private var acceptFramesAfter = Double.infinity
-    private var recognizer = SwipeRecognizer()
     private var localClickMonitor: Any?
     private lazy var cornerClicks = CornerClicks { [weak self] gesture in
         self?.handle(gesture) ?? false
@@ -49,7 +49,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === dashboardWindow else { return }
         if screen.page == .test { finishPreview() }
+        // Keep the lightweight state and frame, release the SwiftUI hierarchy.
+        dashboardFrame = window.frame
+        window.delegate = nil
+        dashboardWindow = nil
         NSApp.setActivationPolicy(.accessory)
     }
 
@@ -123,7 +128,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.minSize = NSSize(width: 750, height: 550)
             window.setContentSize(NSSize(width: 904, height: 716))
-            window.center()
+            if let frame = dashboardFrame,
+               let display = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) {
+                window.setFrame(window.constrainFrameRect(frame, to: display), display: false)
+            } else {
+                window.center()
+            }
             window.delegate = self
             dashboardWindow = window
         }
@@ -207,8 +217,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         screen.notice = nil
         screen.detection = nil
-        recognizer = SwipeRecognizer()
         acceptFramesAfter = ProcessInfo.processInfo.systemUptime
+        TouchProcessor.shared.reset(at: acceptFramesAfter)
         screen.session.enter(mode)
         menuStatus.title = mode.title
         menuLatest.title = "최근 제스처 없음"
@@ -239,6 +249,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func stopMonitoring() {
         acceptFramesAfter = .infinity
+        TouchProcessor.shared.reset()
         screen.session.enter(.off)
         screen.detection = nil
         screen.notice = nil
@@ -248,16 +259,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menuLatest.title = "최근 제스처 없음"
     }
 
-    func receive(_ frame: TouchFrame) {
-        guard frame.time >= acceptFramesAfter,
-              ProcessInfo.processInfo.systemUptime - frame.time < 0.15,
-              let gesture = recognizer.receive(frame) else { return }
+    func receive(_ gesture: Gesture, at time: TimeInterval) {
+        // A queued swipe must never cross an off/preview/active transition.
+        guard time >= acceptFramesAfter,
+              ProcessInfo.processInfo.systemUptime - time < 0.15 else { return }
         _ = handle(gesture)
     }
 
     private func receiveLocalClick(_ event: NSEvent) {
         guard screen.mode == .preview, !screen.cornerMonitorReady, event.window === dashboardWindow,
-              let frame = LatestTouchFrame.shared.snapshot(),
+              let frame = TouchProcessor.shared.snapshot(),
               let corner = Corner.atClick(frame: frame, time: ProcessInfo.processInfo.systemUptime, startedAt: acceptFramesAfter) else { return }
         _ = handle(.corner(corner))
     }
@@ -274,8 +285,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             screen.notice = "단축키를 보내지 못했어요. 설정에서 단축키 실행 권한을 확인하세요."
         }
 
-        screen.detection = GestureDetection(gesture: gesture, rule: rule, app: frontmost?.localizedName, sent: sent)
-        menuLatest.title = shortcut.map { "\(gesture.label)   \($0.display)" } ?? gesture.label
+        let detection = GestureDetection(gesture: gesture, rule: rule, app: frontmost?.localizedName, sent: sent)
+        if detection != screen.detection {
+            screen.detection = detection
+            menuLatest.title = shortcut.map { "\(gesture.label)   \($0.display)" } ?? gesture.label
+        }
         return sent
     }
 

@@ -149,5 +149,6 @@ enum Checks {
             precondition(recognizer.receive(frame(0.06, dx, dy)) == nil)
         }
         print("PASS all swipe and corner recognizers")
+        checkInput()
     }
 }
