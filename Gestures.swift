@@ -42,7 +42,8 @@ enum Gesture: Hashable, Codable {
     case threeLeft, threeRight, threeDown, fourDown
     case corner(Corner)
 
-    static let available: [Gesture] = [.threeDown, .fourDown, .threeLeft, .threeRight] + Corner.allCases.map(Gesture.corner)
+    static let swipes: [Gesture] = [.threeDown, .fourDown, .threeLeft, .threeRight]
+    static let available = swipes + Corner.allCases.map(Gesture.corner)
 
     var label: String {
         switch self {

@@ -4,6 +4,7 @@ import SwiftUI
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let screen = DashboardState()
     private let bindings = GestureBindings()
+    private lazy var startup = Startup()
     private var dashboardWindow: NSWindow?
     private var statusItem: NSStatusItem?
     private let menuStatus = NSMenuItem(title: "꺼짐", action: nil, keyEquivalent: "")
@@ -23,10 +24,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.receiveLocalClick(event)
             return event
         }
-        showDashboard()
+        refreshPermissions()
+        if startup.shouldRestore {
+            if screen.postGranted && bindings.loadError == nil {
+                _ = begin(.active)
+            } else if !screen.postGranted {
+                screen.notice = "단축키를 다시 사용하려면 실행 권한을 확인하세요."
+            }
+        }
+        // A configured login item normally stays in the menu bar. Surface failures immediately.
+        if startup.loginStatus != .enabled || screen.notice != nil || bindings.loadError != nil {
+            showDashboard()
+        }
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) { refreshPermissions() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        refreshPermissions()
+        startup.refresh()
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         showDashboard()
@@ -34,7 +49,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if screen.mode == .preview { turnOff() }
+        if screen.page == .test { finishPreview() }
         NSApp.setActivationPolicy(.accessory)
     }
 
@@ -89,27 +104,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func showDashboard() {
         if dashboardWindow == nil {
             let dashboard = Dashboard(
-                state: screen,
-                bindings: bindings,
-                startPreview: { [weak self] in self?.begin(.preview) },
+                state: screen, bindings: bindings, startup: startup,
+                startPreview: { [weak self] in self?.preview() },
+                endPreview: { [weak self] in self?.finishPreview() },
                 enable: { [weak self] in self?.enable() },
                 disable: { [weak self] in self?.turnOff() },
                 requestPermission: { [weak self] in self?.requestPermission($0) },
                 openSettings: { [weak self] in self?.openSettings($0) },
-                refreshPermissions: { [weak self] in self?.refreshPermissions() }
+                refreshPermissions: { [weak self] in
+                    self?.refreshPermissions()
+                    self?.startup.refresh()
+                }
             )
             let window = NSWindow(contentViewController: NSHostingController(rootView: dashboard))
             window.title = "손짓"
             window.titleVisibility = .hidden
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: 670, height: 540)
-            window.setContentSize(NSSize(width: 770, height: 635))
+            window.minSize = NSSize(width: 750, height: 550)
+            window.setContentSize(NSSize(width: 904, height: 716))
             window.center()
             window.delegate = self
             dashboardWindow = window
         }
         refreshPermissions()
+        startup.refresh()
         NSApp.setActivationPolicy(.regular)
         dashboardWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -123,8 +142,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if postGranted != screen.postGranted { screen.postGranted = postGranted }
 
         if screen.mode == .active && !postGranted {
-            begin(.preview)
-            screen.notice = "단축키 실행 권한을 다시 허용해야 해요. 인식 테스트로 전환했어요."
+            stopMonitoring()
+            screen.notice = "실행 권한이 없어 단축키를 껐어요. 설정에서 권한을 확인하세요."
         } else if changed {
             configureCornerMonitor()
             screen.notice = nil
@@ -153,33 +172,51 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func preview() {
         showDashboard()
-        begin(.preview)
+        if screen.page != .test { screen.beforeTest = screen.page }
+        screen.page = .test
+        if screen.mode != .preview { _ = begin(.preview) }
+    }
+
+    private func finishPreview() {
+        if screen.page == .test { screen.page = screen.beforeTest }
+        guard screen.mode == .preview else { return }
+        refreshPermissions()
+        let restore = screen.session.afterPreview(permitted: screen.postGranted)
+        if restore == .active && begin(.active) { return }
+        let failure = restore == .active ? screen.notice : nil
+        stopMonitoring()
+        screen.notice = failure
     }
 
     @objc private func enable() {
         refreshPermissions()
         if !screen.postGranted { requestPermission(.postEvents) }
         guard screen.postGranted else { return }
-        begin(.active)
+        if begin(.active) {
+            startup.record(active: true)
+            if screen.page == .test { screen.page = screen.beforeTest }
+        }
     }
 
-    private func begin(_ mode: GestureMode) {
+    private func begin(_ mode: GestureMode) -> Bool {
+        guard bindings.loadError == nil || mode == .preview else { return false }
         if trackpad == nil { trackpad = Trackpad() }
         guard let trackpad, trackpad.start() else {
             screen.notice = "내장 트랙패드를 시작할 수 없어요."
-            return
+            return false
         }
         screen.notice = nil
         screen.detection = nil
         recognizer = SwipeRecognizer()
         acceptFramesAfter = ProcessInfo.processInfo.systemUptime
-        screen.mode = mode
+        screen.session.enter(mode)
         menuStatus.title = mode.title
         menuLatest.title = "최근 제스처 없음"
         configureCornerMonitor()
         if mode == .active && !screen.cornerMonitorReady {
             screen.notice = "스와이프는 켜졌어요. 이 Mac에서 전역 모서리 클릭 제어를 시작할 수 없어요."
         }
+        return true
     }
 
     private func configureCornerMonitor() {
@@ -195,8 +232,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func turnOff() {
+        startup.record(active: false)
+        if screen.page == .test { screen.page = screen.beforeTest }
+        stopMonitoring()
+    }
+
+    private func stopMonitoring() {
         acceptFramesAfter = .infinity
-        screen.mode = .off
+        screen.session.enter(.off)
         screen.detection = nil
         screen.notice = nil
         configureCornerMonitor()
@@ -223,14 +266,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard screen.mode != .off else { return false }
 
         let frontmost = NSWorkspace.shared.frontmostApplication
-        let shortcut = bindings.shortcut(for: gesture, in: frontmost?.bundleIdentifier)
+        let rule = bindings.rule(for: gesture, in: frontmost?.bundleIdentifier)
+        let shortcut = rule.shortcut
         let canSend = screen.mode == .active && frontmost != nil && frontmost?.processIdentifier != ProcessInfo.processInfo.processIdentifier
         let sent = canSend && (shortcut?.send() ?? false)
         if canSend && shortcut != nil && !sent {
-            screen.notice = "단축키를 보내지 못했어요. 위에서 단축키 실행 권한을 확인하세요."
+            screen.notice = "단축키를 보내지 못했어요. 설정에서 단축키 실행 권한을 확인하세요."
         }
 
-        screen.detection = GestureDetection(gesture: gesture, shortcut: shortcut?.display, sent: sent)
+        screen.detection = GestureDetection(gesture: gesture, rule: rule, app: frontmost?.localizedName, sent: sent)
         menuLatest.title = shortcut.map { "\(gesture.label)   \($0.display)" } ?? gesture.label
         return sent
     }
@@ -239,7 +283,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }
-        turnOff()
+        stopMonitoring()
     }
 }
 

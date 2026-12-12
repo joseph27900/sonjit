@@ -3,268 +3,155 @@ import Carbon
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct AppGestureEditor: View {
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject var bindings: GestureBindings
-    @State private var selectedID: String?
-    @State private var draftGesture: Gesture?
-    @State private var draftShortcut: Shortcut?
-    @State private var keyMonitor: Any?
-    @State private var confirmRemoval = false
-    @State private var message: String?
+struct EditingTarget: Identifiable {
+    let id = UUID()
+    let gesture: Gesture
+    let appID: String?
+}
 
-    private var selectedProfile: AppGestureProfile? {
-        bindings.profiles.first { $0.id == selectedID }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("앱별 제스처").font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("완료") { dismiss() }
-            }
-            .padding(18)
-            Divider()
-            HStack(spacing: 0) {
-                sidebar
-                Divider()
-                if let profile = selectedProfile {
-                    editor(for: profile)
-                } else {
-                    Text("앱 추가를 눌러 제스처를 설정할 앱을 선택하세요.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding()
-                }
-            }
-            if let message {
-                Divider()
-                Label(message, systemImage: "exclamationmark.circle")
-                    .font(.callout)
-                    .padding(12)
-            }
-        }
-        .frame(width: 690, height: 444)
-        .onAppear { selectedID = bindings.profiles.first?.id }
-        .onDisappear { stopRecording() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            stopRecording()
-        }
-    }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("앱").font(.subheadline.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button(action: chooseApp) { Label("앱 추가", systemImage: "plus") }
-            }
-            .padding(.horizontal, 13)
-            .padding(.top, 13)
-
-            List(selection: Binding(get: { selectedID }, set: selectApp)) {
-                ForEach(bindings.profiles) { profile in
-                    Label {
-                        Text(profile.name).lineLimit(1)
-                    } icon: {
-                        appIcon(profile.id)
-                            .frame(width: 19, height: 19)
-                            .accessibilityHidden(true)
-                    }
-                    .tag(profile.id)
-                    .help(profile.id)
-                }
-            }
-            .listStyle(.sidebar)
-            .accessibilityLabel("등록된 앱")
-
-            Button(role: .destructive) {
-                stopRecording()
-                confirmRemoval = true
-            } label: {
-                Label("앱 제거", systemImage: "minus")
-            }
-            .disabled(selectedProfile == nil)
-            .padding([.horizontal, .bottom], 13)
-            .alert("앱과 제스처를 제거할까요?", isPresented: $confirmRemoval, presenting: selectedProfile) { profile in
-                Button("제거", role: .destructive) {
-                    if bindings.remove(profile.id) { selectApp(bindings.profiles.first?.id) }
-                    else { message = "앱을 제거하지 못했어요." }
-                }
-                Button("취소", role: .cancel) {}
-            } message: { profile in
-                Text("\(profile.name)의 앱별 제스처 설정이 삭제돼요.")
-            }
-        }
-        .controlSize(.small)
-        .frame(width: 190)
-    }
-
-    @ViewBuilder private func appIcon(_ bundleID: String) -> some View {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-        } else {
-            Image(systemName: "app").foregroundStyle(.secondary)
-        }
-    }
-
-    private func editor(for profile: AppGestureProfile) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(profile.name).font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Text("이 앱이 앞에 있을 때 앱별 제스처가 전역 단축키보다 우선해요.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                Picker("제스처", selection: Binding(get: { draftGesture }, set: { edit($0, in: profile) })) {
-                    Text("제스처 선택").tag(nil as Gesture?)
-                    ForEach(Gesture.available, id: \.self) { gesture in
-                        Text(gesture.label).tag(Optional(gesture))
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button(action: toggleRecording) {
-                    Text(recordingLabel)
-                        .font(draftShortcut != nil && keyMonitor == nil ? .system(.body, design: .monospaced) : .body)
-                        .lineLimit(1)
-                        .frame(minWidth: 94)
-                }
-                .accessibilityLabel(recordingLabel)
-                .help("클릭한 뒤 키를 누르세요. Esc를 단독으로 누르면 입력을 취소해요.")
-                .disabled(draftGesture == nil)
-
-                Button("저장") { saveDraft(for: profile) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(draftGesture == nil || draftShortcut == nil || keyMonitor != nil)
-            }
-
-            Divider()
-            if profile.bindings.isEmpty {
-                Text("등록된 제스처가 없어요.")
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
-            } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(Gesture.available, id: \.self) { gesture in
-                            if let shortcut = profile.bindings[gesture] {
-                                bindingRow(gesture, shortcut: shortcut, profile: profile)
-                                Divider()
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func bindingRow(_ gesture: Gesture, shortcut: Shortcut, profile: AppGestureProfile) -> some View {
-        HStack(spacing: 10) {
-            Text(gesture.label)
-            Spacer()
-            Text(shortcut.display)
-                .font(.system(.callout, design: .monospaced).weight(.medium))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
-            Button("편집") { edit(gesture, in: profile) }
-                .accessibilityLabel("\(gesture.label) 편집")
-            Button("삭제", role: .destructive) {
-                if bindings.set(nil, for: gesture, in: profile.id) {
-                    if draftGesture == gesture { edit(nil, in: profile) }
-                    message = nil
-                } else {
-                    message = "제스처를 삭제하지 못했어요."
-                }
-            }
-            .accessibilityLabel("\(gesture.label) 삭제")
-        }
-        .controlSize(.small)
-        .padding(.vertical, 7)
-    }
-
-    private func selectApp(_ id: String?) {
-        stopRecording()
-        selectedID = id
-        draftGesture = nil
-        draftShortcut = nil
-        message = nil
-    }
-
-    private func chooseApp() {
-        stopRecording()
+enum AppPicker {
+    static func choose() throws -> AppGestureProfile? {
         let panel = NSOpenPanel()
         panel.title = "제스처를 설정할 앱 선택"
         panel.prompt = "추가"
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.applicationBundle]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
         guard let app = Bundle(url: url), let id = app.bundleIdentifier, !id.isEmpty else {
-            message = "이 앱의 번들 식별자를 확인할 수 없어요."
-            return
+            throw PickerError("이 앱의 번들 식별자를 확인할 수 없어요.")
         }
         guard id != Bundle.main.bundleIdentifier else {
-            message = "손짓을 열어 둔 상태에서는 단축키를 보내지 않아요."
-            return
+            throw PickerError("손짓 자체에는 단축키를 보낼 수 없어요.")
         }
         let name = app.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? app.object(forInfoDictionaryKey: "CFBundleName") as? String
             ?? url.deletingPathExtension().lastPathComponent
-        if bindings.add(AppGestureProfile(id: id, name: name)) { selectApp(id) }
-        else { message = "앱을 추가하지 못했어요." }
+        return AppGestureProfile(id: id, name: name)
     }
 
-    private func edit(_ gesture: Gesture?, in profile: AppGestureProfile) {
-        stopRecording()
-        draftGesture = gesture
-        draftShortcut = gesture.flatMap { profile.bindings[$0] }
-        message = nil
+    private struct PickerError: LocalizedError {
+        var errorDescription: String?
+        init(_ message: String) { errorDescription = message }
+    }
+}
+
+struct ShortcutEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject var bindings: GestureBindings
+    let target: EditingTarget
+    @State private var recorded: Shortcut?
+    @State private var keyMonitor: Any?
+    @State private var error = false
+
+    private var gesture: Gesture { target.gesture }
+    private var app: AppGestureProfile? { bindings.profile(target.appID) }
+    private var existing: Shortcut? {
+        if let app { return app.bindings[gesture] }
+        return bindings.global[gesture]
     }
 
-    private func saveDraft(for profile: AppGestureProfile) {
-        guard let draftGesture, let draftShortcut else { return }
-        if bindings.set(draftShortcut, for: draftGesture, in: profile.id) {
-            edit(nil, in: profile)
-        } else {
-            message = "제스처를 저장하지 못했어요."
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                GestureGlyph(gesture: gesture)
+                    .foregroundStyle(SonjitTheme(scheme: scheme).accent)
+                    .frame(width: 40, height: 40)
+                    .background(SonjitTheme(scheme: scheme).selected, in: RoundedRectangle(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(gesture.label).font(.title2.bold())
+                    Text(app?.name ?? "모든 앱").foregroundStyle(.secondary)
+                }
+            }
+            Button {
+                if keyMonitor != nil { stopRecording() } else { startRecording() }
+            } label: {
+                VStack(spacing: 8) {
+                    if keyMonitor != nil {
+                        Text("단축키를 누르세요").font(.headline).foregroundStyle(SonjitTheme(scheme: scheme).accent)
+                        Text("Esc를 누르면 입력을 취소해요.").font(.callout)
+                    } else {
+                        Text(recorded?.display ?? existing?.display ?? "단축키 입력")
+                            .font(.system(size: 21, weight: .semibold, design: .rounded))
+                        Text("클릭한 뒤 원하는 키 조합을 누르세요.").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 86)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(
+                    keyMonitor == nil ? Color.primary.opacity(0.1) : SonjitTheme(scheme: scheme).accent, lineWidth: 1.5))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if let app {
+                let inherited = bindings.global[gesture]?.display ?? "미지정"
+                VStack(alignment: .leading, spacing: 10) {
+                    Button("전역 설정 사용  ·  \(inherited)") { commit(.remove) }
+                    if app.disabled.contains(gesture) {
+                        Button("이 앱에서 다시 켜기") { commit(.resume) }
+                    } else {
+                        Button("이 앱에서 끄기") { commit(.disable) }
+                    }
+                }
+                .disabled(keyMonitor != nil)
+            } else {
+                HStack {
+                    Button("단축키 삭제", role: .destructive) { commit(.remove) }.disabled(existing == nil)
+                    if let original = GestureBindings.factoryGlobal[gesture], original != existing {
+                        Button("기본값 복원  ·  \(original.display)") { commit(.restoreDefault) }
+                    }
+                }
+                .disabled(keyMonitor != nil)
+                Text("앱에서 직접 지정하거나 꺼 둔 제스처는 유지돼요.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let key = recorded, key.flags == .maskCommand,
+               key.key == CGKeyCode(kVK_ANSI_Q) || key.key == CGKeyCode(kVK_ANSI_W) {
+                Label(key.key == CGKeyCode(kVK_ANSI_Q) ? "실행 중인 앱을 종료하는 단축키예요." : "창이나 탭을 닫는 단축키예요.",
+                      systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout)
+            }
+            if error { Text("설정을 저장할 수 없어요.").foregroundStyle(.red) }
+            Divider()
+            HStack {
+                Spacer()
+                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("저장") {
+                    if let recorded { commit(.assign(recorded)) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(recorded == nil || keyMonitor != nil)
+            }
         }
-    }
-
-    private var recordingLabel: String {
-        if keyMonitor != nil { return "키를 누르세요" }
-        return draftShortcut?.display ?? "단축키 입력"
-    }
-
-    private func toggleRecording() {
-        if keyMonitor != nil {
+        .padding(24)
+        .frame(width: 416)
+        .background(SonjitTheme(scheme: scheme).canvas)
+        .onDisappear { stopRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             stopRecording()
-            return
         }
-        guard let window = NSApp.keyWindow else { return }
+    }
+
+    private func commit(_ change: BindingChange) {
+        stopRecording()
+        if bindings.change(change, for: gesture, in: target.appID) { dismiss() } else { error = true }
+    }
+
+    private func startRecording() {
+        guard let window = NSApp.keyWindow, keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard event.window === window else { return event }
             guard !event.isARepeat else { return nil }
             let shortcut = Shortcut(recording: event)
-            if event.keyCode != kVK_Escape || !shortcut.flags.isEmpty { draftShortcut = shortcut }
+            if event.keyCode != kVK_Escape || !shortcut.flags.isEmpty { recorded = shortcut }
             stopRecording()
             return nil
         }
     }
 
     private func stopRecording() {
-        guard let keyMonitor else { return }
-        NSEvent.removeMonitor(keyMonitor)
-        self.keyMonitor = nil
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
     }
 }
 
