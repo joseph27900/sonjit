@@ -67,7 +67,7 @@ final class GestureBindings: ObservableObject {
     private static let legacyKey = "appGestureProfiles"
     private let defaults: UserDefaults
     @Published private var settings: GestureSettings
-    let loadError: String?
+    let loadError: AppText?
 
     var profiles: [AppGestureProfile] { settings.profiles }
     var global: [Gesture: Shortcut] { settings.global }
@@ -96,7 +96,7 @@ final class GestureBindings: ObservableObject {
         } catch {
             // Never replace unreadable settings with new defaults or send a surprise shortcut.
             settings = GestureSettings(global: [:], profiles: [])
-            loadError = "저장된 제스처를 읽지 못해 실행과 편집을 중단했어요. 기존 설정은 그대로 남아 있어요."
+            loadError = .loadFailed
         }
     }
 

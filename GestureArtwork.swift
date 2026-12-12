@@ -112,6 +112,7 @@ struct TrackpadIllustration: View {
 }
 
 struct GestureBanner: View {
+    let ui: AppLanguage
     let overline: String
     let gesture: Gesture?
     let caption: String
@@ -125,7 +126,7 @@ struct GestureBanner: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color(red: 0.58, green: 0.94, blue: 0.82))
                     .lineLimit(1)
-                Text(gesture?.label ?? "제스처를 기다리는 중")
+                Text(ui[gesture?.label ?? .waiting])
                     .font(.system(size: large ? 23 : 20, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.75)
                 HStack(spacing: 8) {

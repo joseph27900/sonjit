@@ -10,19 +10,19 @@ struct EditingTarget: Identifiable {
 }
 
 enum AppPicker {
-    static func choose() throws -> AppGestureProfile? {
+    static func choose(in ui: AppLanguage) throws(PickerError) -> AppGestureProfile? {
         let panel = NSOpenPanel()
-        panel.title = "제스처를 설정할 앱 선택"
-        panel.prompt = "추가"
+        panel.title = ui[.chooseApp]
+        panel.prompt = ui[.add]
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.applicationBundle]
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         guard let app = Bundle(url: url), let id = app.bundleIdentifier, !id.isEmpty else {
-            throw PickerError("이 앱의 번들 식별자를 확인할 수 없어요.")
+            throw PickerError(message: .missingIdentifier)
         }
         guard id != Bundle.main.bundleIdentifier else {
-            throw PickerError("손짓 자체에는 단축키를 보낼 수 없어요.")
+            throw PickerError(message: .selfApp)
         }
         let name = app.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? app.object(forInfoDictionaryKey: "CFBundleName") as? String
@@ -30,9 +30,8 @@ enum AppPicker {
         return AppGestureProfile(id: id, name: name)
     }
 
-    private struct PickerError: LocalizedError {
-        var errorDescription: String?
-        init(_ message: String) { errorDescription = message }
+    struct PickerError: Error {
+        let message: AppText
     }
 }
 
@@ -41,6 +40,8 @@ struct ShortcutEditor: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var bindings: GestureBindings
     let target: EditingTarget
+    @ObservedObject var language: LanguageSettings
+    private var ui: AppLanguage { language.current }
     @State private var recorded: Shortcut?
     @State private var keyMonitor: Any?
     @State private var error = false
@@ -60,8 +61,8 @@ struct ShortcutEditor: View {
                     .frame(width: 40, height: 40)
                     .background(SonjitTheme(scheme: scheme).selected, in: RoundedRectangle(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(gesture.label).font(.title2.bold())
-                    Text(app?.name ?? "모든 앱").foregroundStyle(.secondary)
+                    Text(ui[gesture.label]).font(.title2.bold())
+                    Text(app?.name ?? ui[.allApps]).foregroundStyle(.secondary)
                 }
             }
             Button {
@@ -69,12 +70,12 @@ struct ShortcutEditor: View {
             } label: {
                 VStack(spacing: 8) {
                     if keyMonitor != nil {
-                        Text("단축키를 누르세요").font(.headline).foregroundStyle(SonjitTheme(scheme: scheme).accent)
-                        Text("Esc를 누르면 입력을 취소해요.").font(.callout)
+                        Text(ui[.record]).font(.headline).foregroundStyle(SonjitTheme(scheme: scheme).accent)
+                        Text(ui[.stopRecording]).font(.callout)
                     } else {
-                        Text(recorded?.display ?? existing?.display ?? "단축키 입력")
+                        Text((recorded ?? existing).map(ui.shortcut) ?? ui[.enterShortcut])
                             .font(.system(size: 21, weight: .semibold, design: .rounded))
-                        Text("클릭한 뒤 원하는 키 조합을 누르세요.").font(.callout).foregroundStyle(.secondary)
+                        Text(ui[.recordHelp]).font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 86)
@@ -85,38 +86,38 @@ struct ShortcutEditor: View {
             }
             .buttonStyle(.plain)
             if let app {
-                let inherited = bindings.global[gesture]?.display ?? "미지정"
+                let inherited = bindings.global[gesture].map(ui.shortcut) ?? ui[.unassigned]
                 VStack(alignment: .leading, spacing: 10) {
-                    Button("전역 설정 사용  ·  \(inherited)") { commit(.remove) }
+                    Button(ui[.useGlobal] + "  ·  " + inherited) { commit(.remove) }
                     if app.disabled.contains(gesture) {
-                        Button("이 앱에서 다시 켜기") { commit(.resume) }
+                        Button(ui[.enableGesture]) { commit(.resume) }
                     } else {
-                        Button("이 앱에서 끄기") { commit(.disable) }
+                        Button(ui[.disableGesture]) { commit(.disable) }
                     }
                 }
                 .disabled(keyMonitor != nil)
             } else {
                 HStack {
-                    Button("단축키 삭제", role: .destructive) { commit(.remove) }.disabled(existing == nil)
+                    Button(ui[.removeShortcut], role: .destructive) { commit(.remove) }.disabled(existing == nil)
                     if let original = GestureBindings.factoryGlobal[gesture], original != existing {
-                        Button("기본값 복원  ·  \(original.display)") { commit(.restoreDefault) }
+                        Button(ui[.restore] + "  ·  " + ui.shortcut(original)) { commit(.restoreDefault) }
                     }
                 }
                 .disabled(keyMonitor != nil)
-                Text("앱에서 직접 지정하거나 꺼 둔 제스처는 유지돼요.")
+                Text(ui[.keepOverrides])
                     .font(.callout).foregroundStyle(.secondary)
             }
             if let key = recorded, key.flags == .maskCommand,
                key.key == CGKeyCode(kVK_ANSI_Q) || key.key == CGKeyCode(kVK_ANSI_W) {
-                Label(key.key == CGKeyCode(kVK_ANSI_Q) ? "실행 중인 앱을 종료하는 단축키예요." : "창이나 탭을 닫는 단축키예요.",
+                Label(key.key == CGKeyCode(kVK_ANSI_Q) ? ui[.willQuit] : ui[.willClose],
                       systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout)
             }
-            if error { Text("설정을 저장할 수 없어요.").foregroundStyle(.red) }
+            if error { Text(ui[.saveFailure]).foregroundStyle(.red) }
             Divider()
             HStack {
                 Spacer()
-                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("저장") {
+                Button(ui[.cancel]) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(ui[.save]) {
                     if let recorded { commit(.assign(recorded)) }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -174,7 +175,7 @@ extension Shortcut {
             if !command.isEmpty && (character.isEmpty || !character.utf8.allSatisfy({ (32...126).contains($0) })) {
                 character = Self.commandKeyLabel(for: event.keyCode) ?? character
             }
-            keyLabel = character.isEmpty ? "키 \(event.keyCode)" : character.uppercased()
+            keyLabel = character.isEmpty ? "Key \(event.keyCode)" : character.uppercased()
         }
         let modifiers: [(NSEvent.ModifierFlags, CGEventFlags)] = [
             (.control, .maskControl), (.option, .maskAlternate), (.shift, .maskShift), (.command, .maskCommand),

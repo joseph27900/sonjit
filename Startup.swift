@@ -17,7 +17,7 @@ final class Startup: ObservableObject {
     private static let activeKey = "lastShortcutModeActive"
 
     @Published private(set) var loginStatus: SMAppService.Status
-    @Published private(set) var loginError: String?
+    @Published private(set) var loginError: AppText?
     @Published private(set) var remembersMode: Bool
 
     init(defaults: UserDefaults = .standard, service: LoginService = SMAppService.mainApp) {
@@ -53,7 +53,7 @@ final class Startup: ObservableObject {
         do {
             if enabled { try service.register() } else { try service.unregister() }
         } catch {
-            loginError = "로그인 항목을 변경할 수 없어요. " + error.localizedDescription
+            loginError = .loginFailure(error.localizedDescription)
         }
         refresh()
     }
@@ -62,11 +62,11 @@ final class Startup: ObservableObject {
 enum GestureMode {
     case off, preview, active
 
-    var title: String {
+    var title: AppText {
         switch self {
-        case .off: return "단축키 꺼짐"
-        case .preview: return "인식 테스트 중"
-        case .active: return "단축키 켜짐"
+        case .off: return .inactive
+        case .preview: return .testing
+        case .active: return .active
         }
     }
 }

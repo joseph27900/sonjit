@@ -5,10 +5,10 @@ import ServiceManagement
 enum GesturePermission: Equatable {
     case inputMonitoring, postEvents
 
-    var title: String {
+    var title: AppText {
         switch self {
-        case .inputMonitoring: return "입력 모니터링"
-        case .postEvents: return "단축키 실행"
+        case .inputMonitoring: return .input
+        case .postEvents: return .shortcuts
         }
     }
 
@@ -19,13 +19,13 @@ enum GesturePermission: Equatable {
         }
     }
 
-    var settingsHeading: String {
+    var settingsHeading: AppText {
         switch self {
         case .inputMonitoring:
-            return "입력 모니터링"
+            return .input
         case .postEvents:
             let version = ProcessInfo.processInfo.operatingSystemVersion
-            return version.majorVersion > 27 || version.minorVersion >= 3 ? "시스템 및 앱 보호 기능 오버라이드" : "손쉬운 사용"
+            return version.majorVersion > 27 || version.minorVersion >= 3 ? .override : .accessibility
         }
     }
 
@@ -50,14 +50,24 @@ struct GestureDetection: Equatable {
     let app: String?
     let sent: Bool
 
-    var detail: String {
-        if sent { return "단축키를 보냈어요." }
+    func summary(in ui: AppLanguage) -> String {
+        if sent, let shortcut = rule.shortcut { return ui[.sent(ui.shortcut(shortcut))] }
+        return ui[detail]
+    }
+
+    func menuTitle(in ui: AppLanguage) -> String {
+        let name = ui[gesture.label]
+        return rule.shortcut.map { name + "   " + ui.shortcut($0) } ?? name
+    }
+
+    var detail: AppText {
+        if sent { return .shortcutSent }
         switch rule {
-        case .paused: return "이 앱에서는 손짓이 꺼져 있어요."
-        case .disabled: return "이 앱에서 끈 제스처예요."
-        case .global(nil): return "지정한 단축키가 없어요."
-        case .global: return "전역 설정"
-        case .custom: return "앱별 설정"
+        case .paused: return .rulePaused
+        case .disabled: return .ruleDisabled
+        case .global(nil): return .unbound
+        case .global: return .globalSettings
+        case .custom: return .appSettings
         }
     }
 }
@@ -71,7 +81,7 @@ final class DashboardState: ObservableObject {
     @Published var postGranted = false
     @Published var cornerMonitorReady = false
     @Published var detection: GestureDetection?
-    @Published var notice: String?
+    @Published var notice: AppText?
 }
 
 // A gesture or hover update should not ask Launch Services for every icon again.
@@ -91,11 +101,13 @@ private struct ProfileIcon: View, Equatable {
 }
 
 struct Dashboard: View {
-    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.1"
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.2"
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var state: DashboardState
     @ObservedObject var bindings: GestureBindings
     @ObservedObject var startup: Startup
+    @ObservedObject var language: LanguageSettings
+    private var ui: AppLanguage { language.current }
     var icon: NSImage? = Bundle.main.image(forResource: NSImage.Name("AppIcon"))
     let startPreview: () -> Void
     let endPreview: () -> Void
@@ -109,16 +121,16 @@ struct Dashboard: View {
     @State private var pendingRemoval: AppGestureProfile?
     @State private var highlighted: Gesture = .threeDown
     @State private var hover: Gesture?
-    @State private var saveError: String?
+    @State private var saveError: AppText?
 
     private var theme: SonjitTheme { SonjitTheme(scheme: scheme) }
     private var profile: AppGestureProfile? { bindings.profile(state.page.appID) }
     private var title: String {
         switch state.page {
-        case .all: return "모든 앱"
-        case .app: return profile?.name ?? "앱별 설정"
-        case .test: return "인식 테스트"
-        case .settings: return "설정"
+        case .all: return ui[.allApps]
+        case .app: return profile?.name ?? ui[.appSettings]
+        case .test: return ui[.test]
+        case .settings: return ui[.settings]
         }
     }
 
@@ -131,9 +143,9 @@ struct Dashboard: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 17) {
                         if let message = bindings.loadError ?? saveError ?? state.notice {
-                            notice(message, settings: !state.postGranted && state.page != .settings)
+                            notice(ui[message], settings: !state.postGranted && state.page != .settings)
                         } else if !state.postGranted && state.page != .test && state.page != .settings {
-                            notice("단축키를 보내려면 실행 권한을 허용하세요.", settings: true)
+                            notice(ui[.enableAccess], settings: true)
                         }
                         switch state.page {
                         case .test: testPage
@@ -151,6 +163,7 @@ struct Dashboard: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvas)
         }
+        .environment(\.locale, Locale(identifier: ui.rawValue))
         .frame(minWidth: 744, minHeight: 498)
         .tint(theme.accent)
         .onChange(of: state.page) { _, newPage in
@@ -159,33 +172,35 @@ struct Dashboard: View {
             highlighted = Gesture.available.first { bindings.profile(newPage.appID)?.bindings[$0] != nil } ?? .threeDown
         }
         .sheet(item: $target) { item in
-            ShortcutEditor(bindings: bindings, target: item).tint(theme.accent)
+            ShortcutEditor(bindings: bindings, target: item, language: language).tint(theme.accent)
         }
-        .alert("앱을 목록에서 제거할까요?", isPresented: Binding(
+        .alert(ui[.confirmRemoval], isPresented: Binding(
             get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
         ), presenting: pendingRemoval) { app in
-            Button("제거", role: .destructive) {
+            Button(ui[.remove], role: .destructive) {
                 if bindings.remove(app.id) { select(.all) } else { showSaveError() }
             }
-            Button("취소", role: .cancel) {}
+            Button(ui[.cancel], role: .cancel) {}
         } message: { app in
-            Text("\(app.name)의 제스처와 예외가 삭제되고 전역 설정이 적용돼요.")
+            Text(ui[.removeExplanation(app.name)])
         }
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if let icon {
                     Image(nsImage: icon).resizable().interpolation(.high).frame(width: 39, height: 39)
                 }
-                Text("손짓").font(.system(size: 23, weight: .bold))
-                Spacer()
-                Text(Self.version).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                Text(ui[.appName]).font(.system(size: 23, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.88)
+                Spacer(minLength: 0)
+                Text(Self.version).font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary).fixedSize()
             }
             .padding(.horizontal, 8).padding(.top, 17).padding(.bottom, 27)
-            sectionLabel("제스처").padding(.leading, 10).padding(.bottom, 7)
-            navButton(.all, title: "모든 앱", symbol: "square.grid.2x2.fill")
+            sectionLabel(ui[.gestures]).padding(.leading, 10).padding(.bottom, 7)
+            navButton(.all, title: ui[.allApps], symbol: "square.grid.2x2.fill")
             ScrollView {
                 LazyVStack(spacing: 3) {
                     ForEach(bindings.profiles) { app in
@@ -194,7 +209,7 @@ struct Dashboard: View {
                     Button(action: addApp) {
                         HStack(spacing: 10) {
                             Image(systemName: "plus").frame(width: 20)
-                            Text("앱 추가").fontWeight(.medium)
+                            Text(ui[.addApp]).fontWeight(.medium)
                             Spacer()
                         }
                         .padding(.horizontal, 11).frame(height: 35).contentShape(Rectangle())
@@ -207,17 +222,17 @@ struct Dashboard: View {
             }
             if let detection = state.detection, state.mode == .active {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("최근 제스처").foregroundStyle(.secondary).font(.caption)
-                    Text(detection.gesture.label).font(.callout.weight(.medium))
-                    Text(detection.sent ? (detection.rule.shortcut?.display ?? "") + " 전송" : detection.detail)
+                    Text(ui[.recent]).foregroundStyle(.secondary).font(.caption)
+                    Text(ui[detection.gesture.label]).font(.callout.weight(.medium))
+                    Text(detection.summary(in: ui))
                         .foregroundStyle(.secondary).font(.caption).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(11)
                 .background(theme.edge.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             }
             Divider().padding(.horizontal, 6).padding(.vertical, 12)
-            navButton(.test, title: "인식 테스트", symbol: "hand.tap")
-            navButton(.settings, title: "설정", symbol: "gearshape")
+            navButton(.test, title: ui[.test], symbol: "hand.tap")
+            navButton(.settings, title: ui[.settings], symbol: "gearshape")
                 .padding(.top, 3).padding(.bottom, 16)
         }
         .padding(.horizontal, 12)
@@ -236,7 +251,7 @@ struct Dashboard: View {
                 Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1)
                 Spacer(minLength: 0)
                 if app?.paused == true {
-                    Image(systemName: "pause.circle").accessibilityLabel("일시 정지")
+                    Image(systemName: "pause.circle").accessibilityLabel(ui[.paused])
                 }
                 if page == .settings && !state.postGranted {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
@@ -260,13 +275,13 @@ struct Dashboard: View {
 
     private func addApp() {
         do {
-            guard let app = try AppPicker.choose() else { return }
+            guard let app = try AppPicker.choose(in: ui) else { return }
             guard bindings.add(app) else { showSaveError(); return }
             select(.app(app.id))
-        } catch { saveError = error.localizedDescription }
+        } catch { saveError = error.message }
     }
 
-    private func showSaveError() { saveError = "변경 사항을 저장하지 못했어요." }
+    private func showSaveError() { saveError = .saveChanges }
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -274,19 +289,19 @@ struct Dashboard: View {
                 .accessibilityAddTraits(.isHeader)
             if let app = profile {
                 Menu {
-                    Button("앱 제거…", role: .destructive) { pendingRemoval = app }
+                    Button(ui[.removeApp], role: .destructive) { pendingRemoval = app }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title3)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("앱 관리")
+                .accessibilityLabel(ui[.manageApp])
             }
             Spacer(minLength: 6)
             if state.page == .test {
-                Button("테스트 종료", action: endPreview).buttonStyle(.bordered)
+                Button(ui[.endTest], action: endPreview).buttonStyle(.bordered)
             } else {
                 Toggle(isOn: Binding(get: { state.mode == .active }, set: { $0 ? enable() : disable() })) {
-                    Text(state.mode.title).font(.system(size: 13, weight: .medium))
+                    Text(ui[state.mode.title]).font(.system(size: 13, weight: .medium))
                         .foregroundStyle(state.mode == .active ? theme.accent : Color.secondary)
                 }
                 .toggleStyle(.switch).controlSize(.small).fixedSize()
@@ -300,7 +315,7 @@ struct Dashboard: View {
             Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if settings { Button("권한 설정") { select(.settings) }.controlSize(.small) }
+            if settings { Button(ui[.permissionSettings]) { select(.settings) }.controlSize(.small) }
         }
         .padding(12).background(Color.orange.opacity(0.095), in: RoundedRectangle(cornerRadius: 11))
     }
@@ -321,32 +336,32 @@ struct Dashboard: View {
         let focus = hover ?? highlighted
         let rule = bindings.rule(for: focus, in: state.page.appID)
         let paused = profile?.paused == true
-        GestureBanner(overline: "제스처 미리보기", gesture: focus, caption: sourceLabel(rule),
-                      shortcut: rule.shortcut?.display)
+        GestureBanner(ui: ui, overline: ui[.preview], gesture: focus, caption: sourceLabel(rule),
+                      shortcut: rule.shortcut.map(ui.shortcut))
         if let app = profile {
             HStack {
-                Text(paused ? "전역 단축키와 앱별 단축키가 모두 꺼져 있어요." : "이 앱에서만 적용할 제스처를 선택하세요.")
+                Text(paused ? ui[.pausedHint] : ui[.appHint])
                     .foregroundStyle(.secondary).font(.callout)
                 Spacer()
-                Toggle("이 앱에서 사용", isOn: Binding(get: { !app.paused }, set: { enabled in
+                Toggle(ui[.enableApp], isOn: Binding(get: { !app.paused }, set: { enabled in
                     if !bindings.setPaused(!enabled, in: app.id) { showSaveError() }
                 }))
                 .toggleStyle(.switch).fixedSize().controlSize(.small)
             }
         }
-        gestureGroup("스와이프", gestures: Gesture.swipes, showHint: true)
+        gestureGroup(ui[.swipes], gestures: Gesture.swipes, showHint: true)
             .disabled(paused || bindings.loadError != nil)
-        gestureGroup("모서리 클릭", gestures: Corner.allCases.map(Gesture.corner))
+        gestureGroup(ui[.corners], gestures: Corner.allCases.map(Gesture.corner))
             .disabled(paused || bindings.loadError != nil)
     }
 
     private func sourceLabel(_ rule: GestureRule) -> String {
         switch rule {
-        case .global(nil): return "단축키 미지정"
-        case .global: return profile == nil ? "전역 단축키" : "전역 설정 사용"
-        case .custom: return "이 앱에서만 사용"
-        case .disabled: return "이 앱에서 끔"
-        case .paused: return "이 앱에서 손짓이 꺼져 있어요."
+        case .global(nil): return ui[.noShortcut]
+        case .global: return profile == nil ? ui[.globalShortcut] : ui[.useGlobal]
+        case .custom: return ui[.customOnly]
+        case .disabled: return ui[.appOff]
+        case .paused: return ui[.appPaused]
         }
     }
 
@@ -356,7 +371,7 @@ struct Dashboard: View {
                 sectionLabel(title)
                 Spacer()
                 if showHint {
-                    Text("행을 클릭해 단축키를 편집하세요.").font(.caption).foregroundStyle(.secondary)
+                    Text(ui[.rowHint]).font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 3)
@@ -382,43 +397,43 @@ struct Dashboard: View {
             Button(action: edit) {
                 HStack(spacing: 12) {
                     GestureGlyph(gesture: gesture).foregroundStyle(focused ? theme.accent : Color.secondary)
-                    Text(gesture.label).font(.system(size: 14, weight: .medium))
+                    Text(ui[gesture.label]).font(.system(size: 14, weight: .medium))
                     Spacer(minLength: 4)
                     if case .global = rule, appID != nil {
-                        Text("전역").font(.caption).foregroundStyle(.secondary)
+                        Text(ui[.global]).font(.caption).foregroundStyle(.secondary)
                     } else if case .custom = rule {
-                        Text("앱 전용").font(.caption.weight(.medium)).foregroundStyle(theme.accent)
+                        Text(ui[.custom]).font(.caption.weight(.medium)).foregroundStyle(theme.accent)
                     }
                     if let shortcut = rule.shortcut {
-                        Keycap(text: shortcut.display)
+                        Keycap(text: ui.shortcut(shortcut))
                     } else if rule == .paused || rule == .disabled {
-                        Text(rule == .paused ? "일시 정지" : "이 앱에서 끔")
+                        Text(rule == .paused ? ui[.paused] : ui[.appOff])
                             .font(.callout).foregroundStyle(.secondary)
                     } else {
-                        Label("지정", systemImage: "plus").font(.callout.weight(.medium)).foregroundStyle(theme.accent)
+                        Label(ui[.assign], systemImage: "plus").font(.callout.weight(.medium)).foregroundStyle(theme.accent)
                     }
                 }
                 .padding(.leading, 16).padding(.trailing, 10).frame(height: 43)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("클릭해 단축키 편집")
+            .accessibilityHint(ui[.editHint])
             Menu {
-                Button("단축키 지정…", action: edit)
+                Button(ui[.assignShortcut], action: edit)
                 if let app = profile {
-                    Button("전역 설정 사용") { apply(.remove, to: gesture) }
+                    Button(ui[.useGlobal]) { apply(.remove, to: gesture) }
                         .disabled(app.bindings[gesture] == nil && !app.disabled.contains(gesture))
                     if app.disabled.contains(gesture) {
-                        Button("이 앱에서 다시 켜기") { apply(.resume, to: gesture) }
+                        Button(ui[.enableGesture]) { apply(.resume, to: gesture) }
                     } else {
-                        Button("이 앱에서 끄기") { apply(.disable, to: gesture) }
+                        Button(ui[.disableGesture]) { apply(.disable, to: gesture) }
                     }
                 } else {
                     if let original = GestureBindings.factoryGlobal[gesture] {
-                        Button("기본값 복원  ·  \(original.display)") { apply(.restoreDefault, to: gesture) }
+                        Button(ui[.restore] + "  ·  " + ui.shortcut(original)) { apply(.restoreDefault, to: gesture) }
                             .disabled(original == rule.shortcut)
                     }
-                    Button("단축키 삭제", role: .destructive) { apply(.remove, to: gesture) }
+                    Button(ui[.removeShortcut], role: .destructive) { apply(.remove, to: gesture) }
                         .disabled(rule.shortcut == nil)
                 }
             } label: {
@@ -426,7 +441,7 @@ struct Dashboard: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .padding(.trailing, 12)
-            .accessibilityLabel("\(gesture.label) 옵션")
+            .accessibilityLabel(ui[.options(gesture.label)])
         }
         .background(focused ? theme.selected.opacity(0.65) : Color.clear)
         .onHover { inside in
@@ -441,21 +456,21 @@ struct Dashboard: View {
 
     @ViewBuilder private var testPage: some View {
         let last = state.detection
-        GestureBanner(overline: last?.app ?? "인식 테스트", gesture: last?.gesture,
-                      caption: last?.detail ?? "트랙패드를 쓸거나 모서리를 누르세요.",
-                      shortcut: last?.rule.shortcut?.display, large: true)
+        GestureBanner(ui: ui, overline: last?.app ?? ui[.test], gesture: last?.gesture,
+                      caption: ui[last?.detail ?? .tryGesture],
+                      shortcut: last?.rule.shortcut.map(ui.shortcut), large: true)
         if state.mode != .preview {
-            Button("인식 테스트 시작", action: startPreview)
+            Button(ui[.startTest], action: startPreview)
         } else {
             card {
-                infoRow("hand.tap", title: "단축키를 보내지 않아요",
-                        detail: state.session.resumeAfterPreview ? "테스트를 끝내면 단축키가 다시 켜져요." : "테스트를 끝내도 단축키는 꺼진 상태로 남아요.")
+                infoRow("hand.tap", title: ui[.noDelivery],
+                        detail: state.session.resumeAfterPreview ? ui[.resumeAfter] : ui[.stayOff])
                 Divider().padding(.leading, 52)
-                infoRow("cursorarrow.click", title: "모서리 클릭",
-                        detail: state.cornerMonitorReady ? "손가락 하나로 트랙패드 모서리를 눌러보세요. 일반 클릭은 그대로 전달돼요." : "포인터를 손짓 창 위에 둔 다음 트랙패드 모서리를 한 손가락으로 눌러보세요.")
+                infoRow("cursorarrow.click", title: ui[.corners],
+                        detail: state.cornerMonitorReady ? ui[.tryCorner] : ui[.localCorner])
                 Divider().padding(.leading, 52)
-                infoRow("macwindow", title: "앱별 설정 확인",
-                        detail: "다른 앱을 앞에 열고 제스처를 해보세요. 손짓에 돌아오면 적용된 설정을 볼 수 있어요.")
+                infoRow("macwindow", title: ui[.checkApp],
+                        detail: ui[.tryApp])
             }
         }
     }
@@ -476,12 +491,32 @@ struct Dashboard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var languagePicker: some View {
+        card {
+            HStack(spacing: 12) {
+                Image(systemName: "globe").foregroundStyle(theme.accent)
+                Text(ui[.language]).font(.system(size: 14, weight: .medium))
+                Spacer(minLength: 4)
+                Picker(ui[.language], selection: Binding(
+                    get: { language.choice }, set: { language.select($0) }
+                )) {
+                    ForEach(LanguageChoice.allCases, id: \.self) { value in
+                        Text(value.title(in: ui)).tag(value)
+                    }
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 266, alignment: .trailing)
+            }
+            .padding(16)
+        }
+    }
+
     @ViewBuilder private var settingsPage: some View {
-        sectionLabel("시작 옵션")
+        languagePicker
+        sectionLabel(ui[.startup])
         card {
             HStack(spacing: 20) {
-                explanation("로그인 시 손짓 실행", "Mac에 로그인하면 손짓을 메뉴 막대에서 시작해요.")
-                Toggle("로그인 시 손짓 실행", isOn: Binding(
+                explanation(ui[.login], ui[.loginHint])
+                Toggle(ui[.login], isOn: Binding(
                     get: { startup.loginStatus == .enabled || startup.loginStatus == .requiresApproval },
                     set: { startup.setLogin($0) }
                 )).toggleStyle(.switch).labelsHidden()
@@ -489,18 +524,17 @@ struct Dashboard: View {
             .padding(16)
             if startup.loginStatus == .requiresApproval || startup.loginStatus == .notFound || startup.loginError != nil {
                 HStack(spacing: 10) {
-                    Text(startup.loginError ?? (startup.loginStatus == .requiresApproval
-                         ? "로그인 항목에 등록됐어요. 시스템 설정에서 손짓을 허용해야 실행돼요."
-                         : "로그인 항목을 찾을 수 없어요. 응용 프로그램 폴더에서 실행해 보세요."))
+                    Text(ui[startup.loginError ?? (startup.loginStatus == .requiresApproval
+                         ? .loginApproval : .loginNotFound)])
                         .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("로그인 항목 열기") { SMAppService.openSystemSettingsLoginItems() }.controlSize(.small)
+                    Button(ui[.loginItems]) { SMAppService.openSystemSettingsLoginItems() }.controlSize(.small)
                 }.padding([.horizontal, .bottom], 16)
             }
             Divider().padding(.leading, 16)
             HStack(spacing: 20) {
-                explanation("단축키 상태 기억", "다음 실행 시 마지막으로 켜거나 끈 상태를 복원해요. 인식 테스트는 저장하지 않아요.")
-                Toggle("단축키 상태 기억", isOn: Binding(
+                explanation(ui[.remember], ui[.rememberHint])
+                Toggle(ui[.remember], isOn: Binding(
                     get: { startup.remembersMode },
                     set: { startup.remember($0, active: state.mode == .active) }
                 )).toggleStyle(.switch).labelsHidden()
@@ -508,10 +542,10 @@ struct Dashboard: View {
             .padding(16)
         }
         HStack {
-            sectionLabel("권한")
+            sectionLabel(ui[.permissions])
             Spacer()
             Button(action: refreshPermissions) {
-                Label("상태 새로고침", systemImage: "arrow.clockwise")
+                Label(ui[.refresh], systemImage: "arrow.clockwise")
             }.buttonStyle(.borderless).controlSize(.small)
         }
         card {
@@ -519,11 +553,11 @@ struct Dashboard: View {
             Divider().padding(.leading, 16)
             permission(.inputMonitoring, granted: state.inputGranted)
         }
-        Text("앱별 예외는 손짓에서 단축키를 보낼지 정하는 설정이에요. macOS가 허용한 접근 범위는 시스템 설정에서 관리하세요.")
+        Text(ui[.accessHint])
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Divider()
         HStack {
-            Text("손짓 \(Self.version)")
+            Text(ui[.appName] + " " + Self.version)
             Spacer()
             Text("MIT License  ·  © 2026 joseph27900")
         }
@@ -535,19 +569,18 @@ struct Dashboard: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Image(systemName: kind.symbol).foregroundStyle(theme.accent).frame(width: 20)
-                Text(kind.title).font(.system(size: 14, weight: .medium))
+                Text(ui[kind.title]).font(.system(size: 14, weight: .medium))
                 Spacer()
-                Text(granted ? "허용됨" : (optional ? "선택 사항" : "설정 필요"))
+                Text(granted ? ui[.allowed] : (optional ? ui[.optional] : ui[.required]))
                     .font(.callout.weight(.medium))
                     .foregroundStyle(granted ? theme.accent : (optional ? Color.secondary : Color.orange))
             }
-            Text(optional ? "다른 앱에서 모서리 클릭이 인식되지 않을 때 확인하세요." :
-                    "앞에 있는 앱에 단축키를 보내요. 시스템 보호 기능 오버라이드는 전체 Mac과 모든 앱 제어를 허용해요.")
+            Text(ui[optional ? .inputHint : .shortcutHint])
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !granted {
                 HStack(spacing: 10) {
-                    Button("권한 요청") { requestPermission(kind) }
-                    Button("설정 열기") { openSettings(kind) }
+                    Button(ui[.request]) { requestPermission(kind) }
+                    Button(ui[.openSettings]) { openSettings(kind) }
                 }.controlSize(.small)
             }
         }.padding(16)

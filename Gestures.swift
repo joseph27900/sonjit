@@ -35,12 +35,12 @@ struct TouchFrame {
 enum Corner: String, CaseIterable, Codable {
     case topLeft, topRight, bottomLeft, bottomRight
 
-    var label: String {
+    var label: AppText {
         switch self {
-        case .topLeft: return "왼쪽 위 클릭"
-        case .topRight: return "오른쪽 위 클릭"
-        case .bottomLeft: return "왼쪽 아래 클릭"
-        case .bottomRight: return "오른쪽 아래 클릭"
+        case .topLeft: return .topLeft
+        case .topRight: return .topRight
+        case .bottomLeft: return .bottomLeft
+        case .bottomRight: return .bottomRight
         }
     }
 
@@ -66,12 +66,12 @@ enum Gesture: Hashable, Codable {
     static let swipes: [Gesture] = [.threeDown, .fourDown, .threeLeft, .threeRight]
     static let available = swipes + Corner.allCases.map(Gesture.corner)
 
-    var label: String {
+    var label: AppText {
         switch self {
-        case .threeLeft: return "세 손가락 왼쪽"
-        case .threeRight: return "세 손가락 오른쪽"
-        case .threeDown: return "세 손가락 아래"
-        case .fourDown: return "네 손가락 아래"
+        case .threeLeft: return .threeLeft
+        case .threeRight: return .threeRight
+        case .threeDown: return .threeDown
+        case .fourDown: return .fourDown
         case .corner(let corner): return corner.label
         }
     }

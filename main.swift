@@ -1,15 +1,20 @@
 import AppKit
 import SwiftUI
+import Combine
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let screen = DashboardState()
+    private let language = LanguageSettings()
+    private var ui: AppLanguage { language.current }
+    private var languageObservers = Set<AnyCancellable>()
+    private var menuItems: [(NSMenuItem, AppText)] = []
     private let bindings = GestureBindings()
     private lazy var startup = Startup()
     private var dashboardWindow: NSWindow?
     private var dashboardFrame: NSRect?
     private var statusItem: NSStatusItem?
-    private let menuStatus = NSMenuItem(title: "꺼짐", action: nil, keyEquivalent: "")
-    private let menuLatest = NSMenuItem(title: "최근 제스처 없음", action: nil, keyEquivalent: "")
+    private let menuStatus = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let menuLatest = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
     private var trackpad: Trackpad?
     private var acceptFramesAfter = Double.infinity
@@ -20,6 +25,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
+        language.$current
+            .sink { [weak self] in self?.updateMenuLanguage($0) }
+            .store(in: &languageObservers)
+        NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.language.refresh() }
+            .store(in: &languageObservers)
         localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             self?.receiveLocalClick(event)
             return event
@@ -29,7 +41,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if screen.postGranted && bindings.loadError == nil {
                 _ = begin(.active)
             } else if !screen.postGranted {
-                screen.notice = "단축키를 다시 사용하려면 실행 권한을 확인하세요."
+                screen.notice = .restoreAccess
             }
         }
         // A configured login item normally stays in the menu bar. Surface failures immediately.
@@ -39,6 +51,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        language.refresh()
         refreshPermissions()
         startup.refresh()
     }
@@ -60,23 +73,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func installMenus() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "손짓"
         item.button?.image = menuBarIcon()
         item.button?.imagePosition = .imageLeading
-        item.button?.toolTip = "손짓 · 트랙패드 제스처"
         statusItem = item
 
         let menu = NSMenu()
-        addItem("손짓 열기", #selector(showDashboard), to: menu)
+        addItem(.openSonjit, #selector(showDashboard), to: menu)
         menu.addItem(.separator())
         menu.addItem(menuStatus)
         menu.addItem(menuLatest)
         menu.addItem(.separator())
-        addItem("인식 테스트 시작", #selector(preview), to: menu)
-        addItem("단축키 켜기", #selector(enable), to: menu)
-        addItem("끄기", #selector(turnOff), to: menu)
+        addItem(.startTest, #selector(preview), to: menu)
+        addItem(.turnOn, #selector(enable), to: menu)
+        addItem(.turnOff, #selector(turnOff), to: menu)
         menu.addItem(.separator())
-        addItem("종료", #selector(quit), to: menu)
+        addItem(.quit, #selector(quit), to: menu)
         item.menu = menu
 
         let mainMenu = NSMenu()
@@ -84,7 +95,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
         appMenuItem.submenu = appMenu
-        addItem("손짓 종료", #selector(quit), key: "q", to: appMenu)
+        addItem(.quitSonjit, #selector(quit), key: "q", to: appMenu)
         NSApp.mainMenu = mainMenu
     }
 
@@ -101,15 +112,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return image
     }
 
-    private func addItem(_ title: String, _ action: Selector, key: String = "", to menu: NSMenu) {
-        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+    private func updateMenuLanguage(_ ui: AppLanguage) {
+        statusItem?.button?.title = ui[.appName]
+        statusItem?.button?.toolTip = ui[.menuHint]
+        dashboardWindow?.title = ui[.appName]
+        NSApp.mainMenu?.items.first?.title = ui[.appName]
+        for (item, text) in menuItems { item.title = ui[text] }
+        updateMenuStatus(ui)
+    }
+
+    private func updateMenuStatus(_ ui: AppLanguage) {
+        menuStatus.title = ui[screen.mode.title]
+        menuLatest.title = screen.detection?.menuTitle(in: ui) ?? ui[.noRecent]
+    }
+
+    private func addItem(_ title: AppText, _ action: Selector, key: String = "", to menu: NSMenu) {
+        let item = menu.addItem(withTitle: ui[title], action: action, keyEquivalent: key)
+        menuItems.append((item, title))
         item.target = self
     }
 
     @objc private func showDashboard() {
         if dashboardWindow == nil {
             let dashboard = Dashboard(
-                state: screen, bindings: bindings, startup: startup,
+                state: screen, bindings: bindings, startup: startup, language: language,
                 startPreview: { [weak self] in self?.preview() },
                 endPreview: { [weak self] in self?.finishPreview() },
                 enable: { [weak self] in self?.enable() },
@@ -122,7 +148,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             )
             let window = NSWindow(contentViewController: NSHostingController(rootView: dashboard))
-            window.title = "손짓"
+            window.title = ui[.appName]
             window.titleVisibility = .hidden
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false
@@ -153,7 +179,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         if screen.mode == .active && !postGranted {
             stopMonitoring()
-            screen.notice = "실행 권한이 없어 단축키를 껐어요. 설정에서 권한을 확인하세요."
+            screen.notice = .lostAccess
         } else if changed {
             configureCornerMonitor()
             screen.notice = nil
@@ -168,12 +194,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         refreshPermissions()
         if !allowed {
-            screen.notice = "macOS 안내가 뜨면 권한을 허용하세요. 안내가 없으면 설정 열기에서 ‘\(permission.settingsHeading)’ 항목을 확인하세요."
+            screen.notice = .requestAccess(permission.settingsHeading)
         }
     }
 
     private func openSettings(_ permission: GesturePermission) {
-        screen.notice = "개인정보 보호 및 보안에서 ‘\(permission.settingsHeading)’ 항목을 열고 손짓을 허용한 뒤 돌아오세요."
+        screen.notice = .checkSettings(permission.settingsHeading)
         if let url = permission.settingsURL, NSWorkspace.shared.open(url) { return }
         if let settings = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
             NSWorkspace.shared.open(settings)
@@ -212,7 +238,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard bindings.loadError == nil || mode == .preview else { return false }
         if trackpad == nil { trackpad = Trackpad() }
         guard let trackpad, trackpad.start() else {
-            screen.notice = "내장 트랙패드를 시작할 수 없어요."
+            screen.notice = .trackpadFailed
             return false
         }
         screen.notice = nil
@@ -220,11 +246,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         acceptFramesAfter = ProcessInfo.processInfo.systemUptime
         TouchProcessor.shared.reset(at: acceptFramesAfter)
         screen.session.enter(mode)
-        menuStatus.title = mode.title
-        menuLatest.title = "최근 제스처 없음"
+        updateMenuStatus(ui)
         configureCornerMonitor()
         if mode == .active && !screen.cornerMonitorReady {
-            screen.notice = "스와이프는 켜졌어요. 이 Mac에서 전역 모서리 클릭 제어를 시작할 수 없어요."
+            screen.notice = .cornersFailed
         }
         return true
     }
@@ -255,8 +280,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         screen.notice = nil
         configureCornerMonitor()
         trackpad?.stop()
-        menuStatus.title = screen.mode.title
-        menuLatest.title = "최근 제스처 없음"
+        updateMenuStatus(ui)
     }
 
     func receive(_ gesture: Gesture, at time: TimeInterval) {
@@ -282,13 +306,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let canSend = screen.mode == .active && frontmost != nil && frontmost?.processIdentifier != ProcessInfo.processInfo.processIdentifier
         let sent = canSend && (shortcut?.send() ?? false)
         if canSend && shortcut != nil && !sent {
-            screen.notice = "단축키를 보내지 못했어요. 설정에서 단축키 실행 권한을 확인하세요."
+            screen.notice = .shortcutFailed
         }
 
         let detection = GestureDetection(gesture: gesture, rule: rule, app: frontmost?.localizedName, sent: sent)
         if detection != screen.detection {
             screen.detection = detection
-            menuLatest.title = shortcut.map { "\(gesture.label)   \($0.display)" } ?? gesture.label
+            menuLatest.title = detection.menuTitle(in: ui)
         }
         return sent
     }

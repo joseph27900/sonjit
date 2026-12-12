@@ -150,5 +150,6 @@ enum Checks {
         }
         print("PASS all swipe and corner recognizers")
         checkInput()
+        checkLanguages()
     }
 }
