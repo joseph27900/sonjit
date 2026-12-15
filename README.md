@@ -6,7 +6,7 @@
 
 손짓은 MacBook 트랙패드의 스와이프와 모서리 클릭을 키보드 단축키로 바꿔 주는 무료 오픈 소스 메뉴 막대 앱입니다. 세 손가락을 아래로 쓸어 창을 닫거나, 특정 앱에서만 이 동작을 끌 수 있습니다.
 
-**[손짓 0.6.2 설치 ZIP 바로 받기](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.zip)** · [설치 방법](#설치-및-업데이트) · [권한 설정](#처음-사용하기) · [릴리스 노트](https://github.com/joseph27900/sonjit/releases/tag/v0.6.2)
+**[손짓 0.6.2 설치 DMG 받기](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.dmg)** · [ZIP으로 받기](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.zip) · [설치 방법](#설치-및-업데이트) · [권한 설정](#처음-사용하기) · [릴리스 노트](https://github.com/joseph27900/sonjit/releases/tag/v0.6.2)
 
 **지원 환경** · Apple Silicon MacBook의 내장 트랙패드, macOS 27 이상
 
@@ -42,22 +42,43 @@
 
 ## 설치 및 업데이트
 
-1. [설치 ZIP](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.zip)을 내려받고 Finder에서 `Sonjit-0.6.2-macOS-arm64.zip`을 두 번 클릭해 풉니다.
-2. `손짓.app`을 **응용 프로그램** 폴더로 옮깁니다. 업데이트할 때는 메뉴 막대의 **손짓 → 종료**를 먼저 선택한 뒤 기존 앱과 같은 위치에 새 앱을 넣어 교체합니다.
-3. 응용 프로그램 폴더에서 **손짓**을 엽니다. 창을 닫은 뒤에는 메뉴 막대에서 **손짓 → 손짓 열기**를 선택합니다.
+**이미 0.6.2를 사용 중이라면 다시 설치할 필요가 없습니다.** DMG와 ZIP에는 같은 앱이 들어 있습니다. 이전 버전에서 업데이트할 때는 메뉴 막대에서 **손짓 → 종료**를 먼저 선택하세요.
+
+### DMG로 설치하기
+
+1. [손짓 0.6.2 DMG](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.dmg)를 내려받고 Finder에서 두 번 클릭합니다.
+2. 창 왼쪽의 **손짓** 아이콘을 오른쪽 **Applications(응용 프로그램)** 폴더로 드래그합니다. 업데이트할 때는 기존 앱이 있는 폴더로 드래그한 뒤 **대치**를 선택합니다.
+3. 복사가 끝나면 Finder 사이드바에서 **Sonjit 0.6.2** 옆의 추출 버튼(⏏)을 누릅니다.
+4. 응용 프로그램 폴더에 복사한 **손짓**을 열고 [제스처 테스트와 권한 설정](#처음-사용하기)을 진행합니다. 창을 닫으면 메뉴 막대에서 **손짓 → 손짓 열기**로 다시 열 수 있습니다.
+
+![DMG 설치 예시. 왼쪽 손짓 아이콘을 오른쪽 Applications 폴더로 드래그합니다.](docs/sonjit-install.png)
+
+### ZIP으로 설치하기
+
+[설치 ZIP](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.zip)을 두 번 클릭해 압축을 풀고 `손짓.app`을 응용 프로그램 폴더로 옮겨 실행합니다. 업데이트하는 경우에는 기존 앱을 같은 위치에서 교체합니다.
 
 이 배포본은 임시 서명(ad hoc)을 사용합니다. macOS가 개발자 확인 경고를 표시하면 출처를 확인한 뒤 [Apple의 앱 안전하게 열기 안내](https://support.apple.com/ko-kr/102445)를 참고하세요.
 
 <details>
-<summary>0.6.2 설치 ZIP의 SHA-256 확인</summary>
+<summary>설치 파일의 SHA-256 확인하기</summary>
 
-다운로드 폴더에 설치 ZIP이 있을 때 터미널에서 다음 명령을 실행합니다.
+다운로드 폴더에 저장한 파일 형식에 맞는 명령을 터미널에서 실행합니다. 결과의 첫 번째 값이 명령 아래의 값과 일치하는지 확인하세요.
+
+**DMG**
+
+```sh
+shasum -a 256 ~/Downloads/Sonjit-0.6.2-macOS-arm64.dmg
+```
+
+`a7092c4e8c0def7121a32beb40e6d2c59a27b717f53fb6379093d42946b19c1b`
+
+**ZIP**
 
 ```sh
 shasum -a 256 ~/Downloads/Sonjit-0.6.2-macOS-arm64.zip
 ```
 
-결과의 첫 번째 값이 `dbb7102807bd93297453805f82faac91f993500417bbb1c2ede5edf3af3497bc`와 일치하는지 확인하세요.
+`dbb7102807bd93297453805f82faac91f993500417bbb1c2ede5edf3af3497bc`
 
 </details>
 
@@ -127,7 +148,7 @@ shasum -a 256 ~/Downloads/Sonjit-0.6.2-macOS-arm64.zip
 
 ## 데이터와 호환성
 
-손짓은 제스처 설정을 이 Mac에 저장합니다. 설치 ZIP에는 앱과 MIT 라이선스가 들어 있습니다.
+손짓은 제스처 설정을 이 Mac에 저장합니다. DMG와 ZIP 모두 앱 안에 MIT 라이선스를 포함합니다.
 
 손짓은 내장 트랙패드 정보를 읽기 위해 macOS의 비공개 `MultitouchSupport` API를 사용합니다. macOS 업데이트에 따라 인식이 달라질 수 있습니다.
 

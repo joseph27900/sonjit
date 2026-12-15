@@ -4,7 +4,7 @@
 
 Sonjit is a free, open-source macOS menu bar app that turns MacBook trackpad gestures into keyboard shortcuts. In Brave or Comet, click the bottom-left corner to open a tab and swipe down with three fingers to close it. You can change either shortcut or disable a gesture in just one app.
 
-**[Download Sonjit 0.6.2 for Mac (ZIP)](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.zip)** · [Installation](#install-or-update) · [Permissions](#try-gestures-and-set-up-permissions) · [Release notes](https://github.com/joseph27900/sonjit/releases/tag/v0.6.2)
+**[Download Sonjit 0.6.2 for Mac (DMG)](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.dmg)** · [ZIP](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.zip) · [Installation](#install-or-update) · [Permissions](#try-gestures-and-set-up-permissions) · [Release notes](https://github.com/joseph27900/sonjit/releases/tag/v0.6.2)
 
 **Requires** an Apple silicon MacBook with a built-in trackpad and macOS 27 or later.
 
@@ -38,22 +38,43 @@ Click **Settings** at the bottom of the sidebar. Under **Language**, choose **Sy
 
 ## Install or update
 
-1. [Download the app ZIP](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.zip) and double-click `Sonjit-0.6.2-macOS-arm64.zip` in Finder.
-2. Move `손짓.app` to **Applications**. To update, first choose **Sonjit → Quit** in the menu bar, then replace the old app in its original location.
-3. Open **손짓.app** from Applications. If you close the window, use **Sonjit → Open Sonjit** in the menu bar to bring it back.
+**Already using 0.6.2? You’re all set.** The DMG and ZIP contain the same app. If you’re updating from an earlier version, first choose **Sonjit → Quit** in the menu bar.
+
+### Install with the DMG
+
+1. [Download the Sonjit 0.6.2 DMG](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.dmg) and double-click it in Finder.
+2. Drag **손짓** (Sonjit) on the left onto the **Applications** folder on the right. If you’re updating, drag the app to its current folder and choose **Replace**.
+3. Once the copy finishes, click the eject button (⏏) next to **Sonjit 0.6.2** in the Finder sidebar.
+4. Open **손짓.app** from Applications and [test gestures and set up permissions](#try-gestures-and-set-up-permissions). To reopen the window later, choose **Sonjit → Open Sonjit** in the menu bar.
+
+![DMG installation example. Drag the Sonjit icon labeled 손짓 on the left to the Applications folder on the right.](docs/sonjit-install.png)
+
+### Install with the ZIP
+
+[Download the ZIP](https://github.com/joseph27900/sonjit/releases/download/v0.6.2/Sonjit-0.6.2-macOS-arm64.zip), double-click it to extract `손짓.app`, then move the app to Applications and open it. If you’re updating, replace your existing copy in its current folder.
 
 This build uses an ad hoc signature. If macOS can’t verify the developer, check the source of the download and review [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445) before you proceed.
 
 <details>
-<summary>Verify the SHA-256 checksum for 0.6.2</summary>
+<summary>Verify the SHA-256 checksum</summary>
 
-If the ZIP is in Downloads, run this command in Terminal.
+For a file saved in Downloads, run the matching command in Terminal. Compare the first value in the output with the checksum below the command.
+
+**DMG**
+
+```sh
+shasum -a 256 ~/Downloads/Sonjit-0.6.2-macOS-arm64.dmg
+```
+
+`a7092c4e8c0def7121a32beb40e6d2c59a27b717f53fb6379093d42946b19c1b`
+
+**ZIP**
 
 ```sh
 shasum -a 256 ~/Downloads/Sonjit-0.6.2-macOS-arm64.zip
 ```
 
-The first value should match `dbb7102807bd93297453805f82faac91f993500417bbb1c2ede5edf3af3497bc`.
+`dbb7102807bd93297453805f82faac91f993500417bbb1c2ede5edf3af3497bc`
 
 </details>
 
@@ -125,7 +146,7 @@ Click **Add App** and select an application. Choosing an existing app opens its 
 
 ## Settings and compatibility
 
-Sonjit stores gesture settings locally on your Mac. The installation ZIP contains the app and its MIT license. Sonjit uses Apple’s private `MultitouchSupport` API for the built-in trackpad. Future macOS updates may affect recognition.
+Sonjit stores gesture settings locally on your Mac. Both downloads include the MIT license inside the app bundle. Sonjit uses Apple’s private `MultitouchSupport` API for the built-in trackpad. Future macOS updates may affect recognition.
 
 ## Build and test
 
